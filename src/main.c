@@ -26,6 +26,19 @@ static double get_time(void)
 #include <emscripten.h>
 #endif
 
+typedef struct Performance {
+    unsigned callbacks;
+    unsigned rendered_frames;
+    unsigned emulated_frames;
+
+    double emulation_time;
+    double render_time;
+    double last_update;
+} Performance;
+
+static Performance perf = {0};
+
+
 typedef struct rom_file {
     uint8_t *data;
     size_t size;
@@ -36,6 +49,20 @@ typedef struct SoC {
     CPU cpu;
     Bus bus;
 } SoC;
+typedef struct Emulator {
+    SoC soc;
+
+    SDL_Window *window;
+    SDL_Renderer *renderer;
+    SDL_Texture *texture;
+
+    bool running;
+    char save_file_path[128];
+
+    double last_time;
+    double accumulator;
+    double last_save_time;
+} Emulator;
 static uint32_t framebuffer[HEIGHT][WIDTH];
 
 char * GetFileName(char *file) {
@@ -135,20 +162,6 @@ bool Init_SoC(SoC *soc, rom_file rom_data)
 }
 
 
-typedef struct Emulator {
-    SoC soc;
-
-    SDL_Window *window;
-    SDL_Renderer *renderer;
-    SDL_Texture *texture;
-
-    bool running;
-    char save_file_path[128];
-
-    double last_time;
-    double accumulator;
-} Emulator;
-
 static Emulator emu;
 
 
@@ -246,22 +259,37 @@ static void render_frame(Emulator *emu)
 
     SDL_RenderPresent(emu->renderer);
 }
-static void cleanup(Emulator *emu)
+
+static void save_game(Emulator *emu)
 {
-    if (emu->soc.bus.cartridge.has_battery) {
+    if (!emu->soc.bus.cartridge.has_battery)
+        return;
 
-        printf("Saving cartridge RAM to %s\n",
-               emu->save_file_path);
+    if (!cartridge_save(
+            &emu->soc.bus.cartridge,
+            emu->save_file_path)) {
 
-        if (!cartridge_save(
-                &emu->soc.bus.cartridge,
-                emu->save_file_path)) {
-
-            fprintf(stderr,
-                    "Failed to save cartridge RAM\n");
-        }
+        fprintf(stderr, "Failed to save cartridge RAM\n");
+        return;
     }
 
+#ifdef __EMSCRIPTEN__
+
+    EM_ASM({
+        Module.FS.syncfs(false, function (err) {
+            if (err) {
+                console.error("Save failed:", err);
+            } else {
+                console.log("Save persisted to IndexedDB");
+            }
+        });
+    });
+
+#endif
+}
+static void cleanup(Emulator *emu)
+{
+    save_game(emu);
     Destroy_SoC(&emu->soc);
 
     SDL_DestroyTexture(emu->texture);
@@ -274,22 +302,47 @@ static void cleanup(Emulator *emu)
 static void main_loop(void *arg)
 {
     Emulator *emu = arg;
+
     handle_events(emu);
 
     if (!emu->running) {
-
 #ifdef __EMSCRIPTEN__
         emscripten_cancel_main_loop();
         cleanup(emu);
 #endif
-
         return;
     }
 
-    emulate_frame(emu);
-    render_frame(emu);
-}
+    double now = get_time();
+    double elapsed = now - emu->last_time;
 
+    emu->last_time = now;
+
+    if (elapsed > 0.1)
+        elapsed = 0.1;
+
+    emu->accumulator += elapsed;
+
+    bool frame_ready = false;
+
+    while (emu->accumulator >= GB_FRAME_TIME) {
+
+        emulate_frame(emu);
+
+        emu->accumulator -= GB_FRAME_TIME;
+
+        frame_ready = true;
+    }
+
+    if (frame_ready)
+        render_frame(emu);
+    if (now - emu->last_save_time >= 5.0) {
+
+        save_game(emu);
+
+        emu->last_save_time = now;
+    }
+}
 #ifdef __EMSCRIPTEN__
 
 typedef enum {
@@ -393,11 +446,15 @@ int main(int argc, char *argv[]) {
         SDL_Quit();
         return 1;
     }
+    #ifdef __EMSCRIPTEN__
+        Uint32 renderer_flags = SDL_RENDERER_ACCELERATED;
+    #else
+        Uint32 renderer_flags = SDL_RENDERER_ACCELERATED |
+                                SDL_RENDERER_PRESENTVSYNC;
+    #endif
 
     SDL_Renderer *renderer = SDL_CreateRenderer(
-        window, -1,
-            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
-        // SDL_RENDERER_ACCELERATED
+        window, -1, renderer_flags
     );
     // SDL_Renderer *renderer = SDL_CreateRenderer(
     //     window, -1,
@@ -458,13 +515,34 @@ int main(int argc, char *argv[]) {
     emu.renderer = renderer;
     emu.texture  = texture;
     emu.running  = true;
+    emu.last_save_time = get_time();
+    emu.last_time = get_time();
+    emu.accumulator = 0.0;
 
-    snprintf(
-        emu.save_file_path,
-        sizeof(emu.save_file_path),
-        "%s.sav",
-        rom_data.name
-    );
+    perf.last_update = get_time();
+    #ifdef __EMSCRIPTEN__
+
+        const char *name = strrchr(rom_data.name, '/');
+
+        name = name ? name + 1 : rom_data.name;
+
+        snprintf(
+            emu.save_file_path,
+            sizeof(emu.save_file_path),
+            "/saves/%s.sav",
+            name
+        );
+
+    #else
+
+        snprintf(
+            emu.save_file_path,
+            sizeof(emu.save_file_path),
+            "%s.sav",
+            rom_data.name
+        );
+
+    #endif
 
     cartridge_load_save(
         &emu.soc.bus.cartridge,

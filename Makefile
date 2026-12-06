@@ -49,13 +49,17 @@ LDFLAGS := $(SDL_LIBS)
 # WebAssembly configuration
 # ==================================================
 
-WEB_FLAGS := -std=c23 \
+WEB_FLAGS := -std=gnu23 \
              -I$(INC_DIR) \
              --use-port=sdl2 \
              --preload-file $(ROM)@$(ROM_VFS) \
              --shell-file $(SHELL_FILE) \
              -sALLOW_MEMORY_GROWTH=1 \
-             -sSTACK_SIZE=32768
+             -sSTACK_SIZE=65536 \
+             -lidbfs.js \
+             -sFORCE_FILESYSTEM=1 \
+			 -sSTACK_OVERFLOW_CHECK=2 \
+             -sEXPORTED_RUNTIME_METHODS='["FS","IDBFS","addRunDependency","removeRunDependency"]'
 
 WEB_RELEASE_FLAGS := -O3 -flto -DNDEBUG
 

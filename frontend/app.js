@@ -4,6 +4,30 @@ const status = document.getElementById("status");
 var Module = {
     canvas: canvas,
 
+    preRun: [function () {
+        Module.FS.mkdir("/saves");
+
+        Module.FS.mount(
+            Module.IDBFS,
+            {},
+            "/saves"
+        );
+
+        Module.addRunDependency("load_saves");
+
+        Module.FS.syncfs(true, function (err) {
+            if (err) {
+                console.error("Save loading failed:", err);
+                Module.abort("Could not load persistent saves");
+                return;
+            }
+
+            console.log("Persistent saves loaded");
+
+            Module.removeRunDependency("load_saves");
+        });
+    }],
+    
     print: function (...args) {
         console.log(...args);
     },

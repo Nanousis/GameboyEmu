@@ -57,9 +57,9 @@ h1 {
 
 .screen {
     background: #080a0d;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 12px;
+    border: 0px solid var(--border);
+    border-radius: 0px;
+    padding: 0px;
 
     display: flex;
     justify-content: center;
@@ -296,4 +296,15 @@ footer {
     .emulator {
         padding: 16px;
     }
+}
+#performance {
+    font-family: monospace;
+    font-size: 12px;
+    color: #a3e635;
+    background: #101319;
+    padding: 10px;
+    border-radius: 6px;
+    margin-top: 10px;
+    white-space: pre-line;
+    font-variant-numeric: tabular-nums;
 }
