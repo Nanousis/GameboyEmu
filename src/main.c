@@ -9,29 +9,58 @@
 #define HEIGHT 144
 #define SCALE 4
 
+#define GB_CLOCK_HZ         4194304.0
+#define GB_CYCLES_PER_FRAME 70224.0
+
+#define GB_FRAME_TIME \
+    (GB_CYCLES_PER_FRAME / GB_CLOCK_HZ)
+
+
+static double get_time(void)
+{
+    return (double)SDL_GetPerformanceCounter() /
+           (double)SDL_GetPerformanceFrequency();
+}
+
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+typedef struct rom_file {
+    uint8_t *data;
+    size_t size;
+    char *name;
+} rom_file; 
+
+typedef struct SoC {
+    CPU cpu;
+    Bus bus;
+} SoC;
 static uint32_t framebuffer[HEIGHT][WIDTH];
 
-
-
-int main(int argc, char *argv[]) {
-
-    if (argc < 2) {
-        fprintf(stderr, "Usage: %s <rom.gb>\n", argv[0]);
-        return 1;
+char * GetFileName(char *file) {
+    int len = strlen(file);
+    char *filename = calloc(sizeof(char), len+1);
+    for(int i = 0; i<len-3; i++) {
+        filename[i] = file[i];
     }
+    return filename;
+}
 
-    FILE *file = fopen(argv[1], "rb");
 
-    char file_name[64];
-    strncpy(file_name, argv[1], sizeof(file_name) - 2);
-    file_name[sizeof(file_name) - 2] = '\0';
+rom_file Init_ROM(char *name){
+    FILE *file = fopen(name, "rb");
+    rom_file rom_data = {NULL, 0, NULL};
 
+    char *file_name = GetFileName(name);
     printf("Loading ROM: %s\n", file_name);
+    rom_data.name = file_name;
+
     if (file == NULL) {
         perror("fopen");
-        return 1;
+        return rom_data;
     }
-
+    
     fseek(file, 0, SEEK_END);
     long size = ftell(file);
     rewind(file);
@@ -39,7 +68,7 @@ int main(int argc, char *argv[]) {
     if (size < 0) {
         perror("ftell");
         fclose(file);
-        return 1;
+        return rom_data;
     }
 
     size_t rom_size = (size_t)size;
@@ -48,7 +77,7 @@ int main(int argc, char *argv[]) {
 
     if (!rom) {
         fclose(file);
-        return 1;
+        return rom_data;
     }
 
     size_t bytes_read =
@@ -64,17 +93,230 @@ int main(int argc, char *argv[]) {
         free(rom);
         fclose(file);
 
-        return 1;
+        return rom_data;
     }
 
     fclose(file);
-    uint8_t *memory =
-        calloc(0x10000, 1);
+    rom_data.data = rom;
+    rom_data.size = rom_size;
+    return rom_data;
+}
 
-    if (!memory) {
-        free(rom);
+bool Init_SoC(SoC *soc, rom_file rom_data)
+{
+    memset(soc, 0, sizeof(*soc));
+
+    reset(&soc->cpu);
+    reset_bus(&soc->bus);
+
+    soc->bus.memory = calloc(0x10000, 1);
+
+    if (!soc->bus.memory) {
+        free(rom_data.data);
+        return false;
+    }
+
+    if (!cartridge_init(
+            &soc->bus.cartridge,
+            rom_data.data,
+            rom_data.size)) {
+
+        fprintf(stderr, "Failed to initialize cartridge\n");
+
+        free(soc->bus.memory);
+        free(rom_data.data);
+
+        soc->bus.memory = NULL;
+
+        return false;
+    }
+
+    return true;
+}
+
+
+typedef struct Emulator {
+    SoC soc;
+
+    SDL_Window *window;
+    SDL_Renderer *renderer;
+    SDL_Texture *texture;
+
+    bool running;
+    char save_file_path[128];
+
+    double last_time;
+    double accumulator;
+} Emulator;
+
+static Emulator emu;
+
+
+void Destroy_SoC(SoC *soc) {
+    cartridge_destroy(&soc->bus.cartridge);
+    free(soc->bus.memory);
+    free(soc->bus.cartridge.rom);
+    free(soc->bus.cartridge.ram);
+}
+
+static void handle_events(Emulator *emu)
+{
+    SDL_Event event;
+
+    while (SDL_PollEvent(&event)) {
+
+        if (event.type == SDL_QUIT) {
+            emu->running = false;
+        }
+
+        else if (event.type == SDL_KEYDOWN ||
+                 event.type == SDL_KEYUP) {
+
+            bool pressed = event.type == SDL_KEYDOWN;
+
+            switch (event.key.keysym.sym) {
+
+                case SDLK_RIGHT:
+                    emu->soc.bus.joypad.right = pressed;
+                    break;
+
+                case SDLK_LEFT:
+                    emu->soc.bus.joypad.left = pressed;
+                    break;
+
+                case SDLK_UP:
+                    emu->soc.bus.joypad.up = pressed;
+                    break;
+
+                case SDLK_DOWN:
+                    emu->soc.bus.joypad.down = pressed;
+                    break;
+
+                case SDLK_z:
+                    emu->soc.bus.joypad.a = pressed;
+                    break;
+
+                case SDLK_x:
+                    emu->soc.bus.joypad.b = pressed;
+                    break;
+
+                case SDLK_BACKSPACE:
+                    emu->soc.bus.joypad.select = pressed;
+                    break;
+
+                case SDLK_RETURN:
+                    emu->soc.bus.joypad.start = pressed;
+                    break;
+
+                case SDLK_ESCAPE:
+                    if (pressed)
+                        emu->running = false;
+                    break;
+            }
+        }
+    }
+}
+static void emulate_frame(Emulator *emu)
+{
+    SoC *soc = &emu->soc;
+
+    while (!soc->bus.ppu.render_frame) {
+        tick(&soc->cpu, &soc->bus);
+    }
+
+    soc->bus.ppu.render_frame = 0;
+}
+static void render_frame(Emulator *emu)
+{
+    SDL_UpdateTexture(
+        emu->texture,
+        NULL,
+        emu->soc.bus.ppu.framebuffer,
+        WIDTH * sizeof(uint32_t)
+    );
+
+    SDL_RenderClear(emu->renderer);
+
+    SDL_RenderCopy(
+        emu->renderer,
+        emu->texture,
+        NULL,
+        NULL
+    );
+
+    SDL_RenderPresent(emu->renderer);
+}
+static void cleanup(Emulator *emu)
+{
+    if (emu->soc.bus.cartridge.has_battery) {
+
+        printf("Saving cartridge RAM to %s\n",
+               emu->save_file_path);
+
+        if (!cartridge_save(
+                &emu->soc.bus.cartridge,
+                emu->save_file_path)) {
+
+            fprintf(stderr,
+                    "Failed to save cartridge RAM\n");
+        }
+    }
+
+    Destroy_SoC(&emu->soc);
+
+    SDL_DestroyTexture(emu->texture);
+    SDL_DestroyRenderer(emu->renderer);
+    SDL_DestroyWindow(emu->window);
+
+    SDL_Quit();
+}
+
+static void main_loop(void *arg)
+{
+    Emulator *emu = arg;
+    handle_events(emu);
+
+    if (!emu->running) {
+
+#ifdef __EMSCRIPTEN__
+        emscripten_cancel_main_loop();
+        cleanup(emu);
+#endif
+
+        return;
+    }
+
+    emulate_frame(emu);
+    render_frame(emu);
+}
+
+int main(int argc, char *argv[]) {
+
+    char *rom_path;
+    #ifdef __EMSCRIPTEN__
+
+        rom_path = argc >= 2 ? argv[1] : "/pokemon_red.gb";
+
+    #else
+
+        if (argc < 2) {
+            fprintf(stderr,
+                    "Usage: %s <rom.gb>\n", argv[0]);
+
+            return 1;
+        }
+
+        rom_path = argv[1];
+
+    #endif
+
+    rom_file rom_data = Init_ROM(rom_path);
+    if (!rom_data.data || rom_data.size == 0) {
+        fprintf(stderr, "Failed to load ROM\n");
         return 1;
     }
+
+
     // SDL STUFF
 
     if (SDL_Init(SDL_INIT_VIDEO) != 0) {
@@ -99,8 +341,8 @@ int main(int argc, char *argv[]) {
 
     SDL_Renderer *renderer = SDL_CreateRenderer(
         window, -1,
-            // SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
-        SDL_RENDERER_ACCELERATED
+            SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
+        // SDL_RENDERER_ACCELERATED
     );
     // SDL_Renderer *renderer = SDL_CreateRenderer(
     //     window, -1,
@@ -133,12 +375,10 @@ int main(int argc, char *argv[]) {
 
     SDL_SetTextureScaleMode(texture, SDL_ScaleModeNearest);
 
-    bool running = true;
-    SDL_Event event;
 
     for (int y = 0; y < HEIGHT; y++) {
         for (int x = 0; x < WIDTH; x++) {
-            framebuffer[y][x] =0xffffffff;
+            framebuffer[y][x] =y;
         }
     }
     // Copy CPU framebuffer to SDL texture.
@@ -154,154 +394,51 @@ int main(int argc, char *argv[]) {
     SDL_RenderPresent(renderer);
 
 
-    CPU cpu={0};
-    Bus bus={0};
-    reset_bus(&bus);
-    bus.memory = memory;
 
-    if (!cartridge_init(
-            &bus.cartridge,
-            rom,
-            rom_size)) {
-
-        fprintf(stderr, "Failed to initialize cartridge\n");
-
-        free(memory);
-        free(rom);
-
+    if (!Init_SoC(&emu.soc, rom_data)) {
+        fprintf(stderr, "SoC initialization failed\n");
         return 1;
     }
+    emu.window   = window;
+    emu.renderer = renderer;
+    emu.texture  = texture;
+    emu.running  = true;
 
-    char save_file_path[128];
-    snprintf(save_file_path, sizeof(save_file_path), "%s.sav", file_name);
-    cartridge_load_save(&bus.cartridge, save_file_path);
+    snprintf(
+        emu.save_file_path,
+        sizeof(emu.save_file_path),
+        "%s.sav",
+        rom_data.name
+    );
 
-    reset(&cpu);
+    cartridge_load_save(
+        &emu.soc.bus.cartridge,
+        emu.save_file_path
+    );
 
-    // for (int i=0;i<1000000000;i++) {
-    while (running) {
-        while (SDL_PollEvent(&event)) {
+    emu.last_time = get_time();
+    emu.accumulator = 0.0;
 
-            if (event.type == SDL_QUIT) {
-                running = false;
-            }
+    #ifdef __EMSCRIPTEN__
 
-            else if (event.type == SDL_KEYDOWN) {
-
-                switch (event.key.keysym.sym) {
-
-                    case SDLK_RIGHT:
-                        bus.joypad.right = 1;
-                        break;
-
-                    case SDLK_LEFT:
-                        bus.joypad.left = 1;
-                        break;
-
-                    case SDLK_UP:
-                        bus.joypad.up = 1;
-                        break;
-
-                    case SDLK_DOWN:
-                        bus.joypad.down = 1;
-                        break;
-
-                    case SDLK_z:
-                        bus.joypad.a = 1;
-                        break;
-
-                    case SDLK_x:
-                        bus.joypad.b = 1;
-                        break;
-
-                    case SDLK_BACKSPACE:
-                        bus.joypad.select = 1;
-                        break;
-
-                    case SDLK_RETURN:
-                        bus.joypad.start = 1;
-                        break;
-                    case SDLK_ESCAPE:
-                        running = false;
-                        break;
-                }
-            }
-
-            else if (event.type == SDL_KEYUP) {
-
-                switch (event.key.keysym.sym) {
-
-                    case SDLK_RIGHT:
-                        bus.joypad.right = 0;
-                        break;
-
-                    case SDLK_LEFT:
-                        bus.joypad.left = 0;
-                        break;
-
-                    case SDLK_UP:
-                        bus.joypad.up = 0;
-                        break;
-
-                    case SDLK_DOWN:
-                        bus.joypad.down = 0;
-                        break;
-
-                    case SDLK_z:
-                        bus.joypad.a = 0;
-                        break;
-
-                    case SDLK_x:
-                        bus.joypad.b = 0;
-                        break;
-
-                    case SDLK_BACKSPACE:
-                        bus.joypad.select = 0;
-                        break;
-
-                    case SDLK_RETURN:
-                        bus.joypad.start = 0;
-                        break;
-                }
-            }
-        }
-        while(!bus.ppu.render_frame) {
-        // for (int i=0;i<20;i++) {
-            tick(&cpu, &bus);
-        }
-        bus.ppu.render_frame = 0;
-        for (int y = 0; y < HEIGHT; y++) {
-            for (int x = 0; x < WIDTH; x++) {
-                framebuffer[y][x] = bus.ppu.framebuffer[y * WIDTH + x];
-            }
-        }
-        SDL_UpdateTexture(
-            texture,
-            NULL,
-            framebuffer,
-            WIDTH * sizeof(uint32_t)
+        emscripten_set_main_loop_arg(
+            main_loop,
+            &emu,
+            0,
+            1
         );
 
-        SDL_RenderClear(renderer);
-        SDL_RenderCopy(renderer, texture, NULL, NULL);
-        SDL_RenderPresent(renderer);
-        // print_registers(&cpu);
-    }
-    if (bus.cartridge.has_battery) {
-        printf("Saving cartridge RAM to %s\n", save_file_path);
-        if (!cartridge_save(&bus.cartridge, save_file_path)) {
-            fprintf(stderr, "Failed to save cartridge RAM\n");
+    #else
+        while (emu.running) {
+            main_loop(&emu);
+
+            // Avoid busy-waiting between frames.
+            SDL_Delay(1);
         }
-    }
 
-    cartridge_destroy(&bus.cartridge);
+        cleanup(&emu);
 
-    free(memory);
-
-    SDL_DestroyTexture(texture);
-    SDL_DestroyRenderer(renderer);
-    SDL_DestroyWindow(window);
-    SDL_Quit();
+    #endif
 
     return 0;
 }

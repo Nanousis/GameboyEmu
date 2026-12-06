@@ -40,22 +40,13 @@ void ppu_tick(PPU *ppu, Bus *bus, uint32_t cycles)
 }
 uint32_t dmg_color(uint8_t shade)
 {
-    switch (shade) {
-        case 0:
-            return 0xFFFFFFFF;
-
-        case 1:
-            return 0xFFAAAAAA;
-
-        case 2:
-            return 0xFF555555;
-
-        case 3:
-            return 0xFF000000;
-
-        default:
-            return 0xFFFF00FF;
-    }
+    static const uint32_t colors[] = {
+        0xFFFFFFFF,
+        0xFFAAAAAA,
+        0xFF555555,
+        0xFF000000
+    };
+    return colors[shade];
 }
 
 void ppu_event(PPU *ppu, Bus *bus)

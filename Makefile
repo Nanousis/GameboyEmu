@@ -1,52 +1,144 @@
+
 CC := clang
+EMCC := emcc
 
 TARGET := gameboy
 
 SRC_DIR := src
 INC_DIR := include
 BUILD_DIR := build
+WEB_DIR := web
+
+ROM := roms/pokemon_red.gb
+ROM_VFS := /pokemon_red.gb
+
+# ==================================================
+# Source files
+# ==================================================
+
+SRCS := $(shell find $(SRC_DIR) -name '*.c')
+
+DEBUG_OBJS := $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/debug/%.o)
+RELEASE_OBJS := $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/release/%.o)
+
+DEPS := $(DEBUG_OBJS:.o=.d) $(RELEASE_OBJS:.o=.d)
+
+# ==================================================
+# Native SDL2 configuration
+# ==================================================
 
 SDL_CFLAGS := $(shell sdl2-config --cflags)
 SDL_LIBS := $(shell sdl2-config --libs)
 
-CFLAGS := -std=c2x  \
-          -I$(INC_DIR) $(SDL_CFLAGS)
+CFLAGS := -std=c2x \
+          -I$(INC_DIR) \
+          $(SDL_CFLAGS)
 
-DEBUG_FLAGS := -O0 -g3 -fsanitize=address,undefined \
+DEBUG_FLAGS := -O0 -g3 \
+               -fsanitize=address,undefined \
                -fno-omit-frame-pointer
 
 RELEASE_FLAGS := -O2 -DNDEBUG -g
 
+DEBUG_LDFLAGS := -fsanitize=address,undefined
+
 LDFLAGS := $(SDL_LIBS)
 
-SRCS := $(shell find $(SRC_DIR) -name '*.c')
-OBJS := $(SRCS:$(SRC_DIR)/%.c=$(BUILD_DIR)/%.o)
-DEPS := $(OBJS:.o=.d)
+# ==================================================
+# WebAssembly configuration
+# ==================================================
 
-.PHONY: all debug release clean run rebuild
+WEB_FLAGS := -std=c23 \
+             -I$(INC_DIR) \
+             --use-port=sdl2 \
+             --preload-file $(ROM)@$(ROM_VFS) \
+             -sALLOW_MEMORY_GROWTH=1 \
+             -sSTACK_SIZE=4194304
+
+WEB_RELEASE_FLAGS := -O3 -flto -DNDEBUG
+
+WEB_DEBUG_FLAGS := -O0 -g \
+                   -sASSERTIONS=2 \
+                   -sSAFE_HEAP=1 \
+                   -sSTACK_OVERFLOW_CHECK=2
+
+# ==================================================
+# Targets
+# ==================================================
+
+.PHONY: all debug release web web-debug \
+        run run-debug run-web clean rebuild
 
 all: release
 
-debug: CFLAGS += $(DEBUG_FLAGS)
-debug: LDFLAGS += -fsanitize=address,undefined
-debug: $(TARGET)
+# ==================================================
+# Native release build
+# ==================================================
 
-release: CFLAGS += $(RELEASE_FLAGS)
-release: clean $(TARGET)
+release: $(TARGET)
 
-$(TARGET): $(OBJS)
-	$(CC) $(OBJS) $(LDFLAGS) -o $@
+$(TARGET): $(RELEASE_OBJS)
+	$(CC) $(RELEASE_OBJS) $(LDFLAGS) -o $@
 
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
+$(BUILD_DIR)/release/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(RELEASE_FLAGS) -MMD -MP -c $< -o $@
 
-run: debug
-	./$(TARGET)
+# ==================================================
+# Native debug build
+# ==================================================
+
+debug: $(TARGET)-debug
+
+$(TARGET)-debug: $(DEBUG_OBJS)
+	$(CC) $(DEBUG_OBJS) $(LDFLAGS) $(DEBUG_LDFLAGS) -o $@
+
+$(BUILD_DIR)/debug/%.o: $(SRC_DIR)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) $(DEBUG_FLAGS) -MMD -MP -c $< -o $@
+
+# ==================================================
+# WebAssembly release build
+# ==================================================
+
+web:
+	@mkdir -p $(WEB_DIR)/release
+	$(EMCC) $(SRCS) $(WEB_FLAGS) \
+		$(WEB_RELEASE_FLAGS) \
+		-o $(WEB_DIR)/release/$(TARGET).html
+
+# ==================================================
+# WebAssembly debug build
+# ==================================================
+
+web-debug:
+	@mkdir -p $(WEB_DIR)/debug
+	$(EMCC) $(SRCS) $(WEB_FLAGS) \
+		$(WEB_DEBUG_FLAGS) \
+		-o $(WEB_DIR)/debug/$(TARGET).html
+
+# ==================================================
+# Run targets
+# ==================================================
+
+run: release
+	./$(TARGET) $(ROM)
+
+run-debug: debug
+	./$(TARGET)-debug $(ROM)
+
+run-web:
+	python3 -m http.server 8000 --directory $(WEB_DIR)
+
+# ==================================================
+# Maintenance
+# ==================================================
 
 clean:
-	rm -rf $(BUILD_DIR) $(TARGET)
+	rm -rf $(BUILD_DIR) $(WEB_DIR) $(TARGET) $(TARGET)-debug
 
-rebuild: clean all
+rebuild:
+	$(MAKE) clean
+	$(MAKE) all
 
 -include $(DEPS)

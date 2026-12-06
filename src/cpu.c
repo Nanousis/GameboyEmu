@@ -1591,7 +1591,7 @@ void reset(CPU *cpu) {
     cpu->halted = 0;
 }
 void print_registers(CPU *cpu) {
-    DEBUG_PRINTF("Cycles: %u AF: 0x%04X, BC: 0x%04X, DE: 0x%04X, HL: 0x%04X, SP: 0x%04X, PC: 0x%04X\n",
+    printf("Cycles: %u AF: 0x%04X, BC: 0x%04X, DE: 0x%04X, HL: 0x%04X, SP: 0x%04X, PC: 0x%04X\n",
            cpu->cycles, cpu->AF, cpu->BC, cpu->DE, cpu->HL, cpu->SP, cpu->PC);
 }
 
