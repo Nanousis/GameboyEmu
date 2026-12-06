@@ -364,3 +364,18 @@ document.getElementById("back-to-library")
             status.textContent = "Storage synchronization failed";
         }
     });
+
+
+const mobileControls = document.querySelector(".mobile-controls");
+
+mobileControls.addEventListener("contextmenu", event => {
+    event.preventDefault();
+});
+
+mobileControls.addEventListener("selectstart", event => {
+    event.preventDefault();
+});
+
+mobileControls.addEventListener("dragstart", event => {
+    event.preventDefault();
+});
