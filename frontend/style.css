@@ -384,3 +384,9 @@ footer {
 #game-container button {
     touch-action: none;
 }
+
+@media (any-pointer: coarse) {
+    #fullscreen {
+        display: none !important;
+    }
+}

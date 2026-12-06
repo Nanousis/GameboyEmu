@@ -379,3 +379,6 @@ mobileControls.addEventListener("selectstart", event => {
 mobileControls.addEventListener("dragstart", event => {
     event.preventDefault();
 });
+if (!document.fullscreenEnabled) {
+    document.getElementById("fullscreen").hidden = true;
+}
