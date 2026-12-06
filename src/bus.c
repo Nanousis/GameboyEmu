@@ -5,7 +5,7 @@
 
 uint8_t read_memory_8(Bus *bus, uint16_t address)
 {
-
+     uint8_t result;
     /*
      * Cartridge ROM.
      */
@@ -30,7 +30,7 @@ uint8_t read_memory_8(Bus *bus, uint16_t address)
 
     switch (address) {
         case 0xFF00: 
-            uint8_t result = 0xCF;
+           result = 0xCF;
 
             /*
             * Preserve selection bits.

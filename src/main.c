@@ -4,6 +4,7 @@
 #include "cpu.h"
 #include "bus.h"
 #include <SDL.h>
+#include <stdbool.h>
 #define WIDTH 160
 #define HEIGHT 144
 #define SCALE 4

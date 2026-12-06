@@ -62,6 +62,7 @@ uint8_t decode(CPU *cpu, uint8_t opcode, Bus *bus) {
     uint8_t result_8;
     uint16_t result;
     uint32_t result_32;
+    uint8_t sub_block;
     uint8_t cycles_taken = 4;
     // DEBUG_PRINTF("0x%X: Opcode: 0x%02X: ", cpu->PC, opcode);
     switch(block) {
@@ -638,7 +639,7 @@ uint8_t decode(CPU *cpu, uint8_t opcode, Bus *bus) {
             }
             break;
         case 0b10: // BLOCK 2 instructions
-            uint8_t sub_block = (opcode >> 3)&0b111;
+            sub_block = (opcode >> 3)&0b111;
             // DEBUG_PRINTF("Sub-block: 0x%02X, Register: 0x%02X\n", sub_block, reg);
             switch(opcode & 0b111) { // source
                 case 0b000: // B
