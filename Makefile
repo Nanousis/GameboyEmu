@@ -11,7 +11,8 @@ WEB_DIR := web
 
 ROM := roms/pokemon_red.gb
 ROM_VFS := /pokemon_red.gb
-
+FRONTEND_DIR := frontend
+SHELL_FILE := $(FRONTEND_DIR)/shell.html
 # ==================================================
 # Source files
 # ==================================================
@@ -52,8 +53,9 @@ WEB_FLAGS := -std=c23 \
              -I$(INC_DIR) \
              --use-port=sdl2 \
              --preload-file $(ROM)@$(ROM_VFS) \
+             --shell-file $(SHELL_FILE) \
              -sALLOW_MEMORY_GROWTH=1 \
-             -sSTACK_SIZE=4194304
+             -sSTACK_SIZE=32768
 
 WEB_RELEASE_FLAGS := -O3 -flto -DNDEBUG
 
@@ -106,6 +108,8 @@ web:
 	$(EMCC) $(SRCS) $(WEB_FLAGS) \
 		$(WEB_RELEASE_FLAGS) \
 		-o $(WEB_DIR)/release/$(TARGET).html
+	cp $(FRONTEND_DIR)/style.css $(WEB_DIR)/release/
+	cp $(FRONTEND_DIR)/app.js $(WEB_DIR)/release/
 
 # ==================================================
 # WebAssembly debug build
@@ -116,6 +120,8 @@ web-debug:
 	$(EMCC) $(SRCS) $(WEB_FLAGS) \
 		$(WEB_DEBUG_FLAGS) \
 		-o $(WEB_DIR)/debug/$(TARGET).html
+	cp $(FRONTEND_DIR)/style.css $(WEB_DIR)/debug/
+	cp $(FRONTEND_DIR)/app.js $(WEB_DIR)/debug/
 
 # ==================================================
 # Run targets
@@ -128,8 +134,7 @@ run-debug: debug
 	./$(TARGET)-debug $(ROM)
 
 run-web:
-	python3 -m http.server 8000 --directory $(WEB_DIR)
-
+	python3 -m http.server 8000 --bind 0.0.0.0 --directory $(WEB_DIR)
 # ==================================================
 # Maintenance
 # ==================================================

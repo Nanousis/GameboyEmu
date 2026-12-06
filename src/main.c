@@ -290,6 +290,61 @@ static void main_loop(void *arg)
     render_frame(emu);
 }
 
+#ifdef __EMSCRIPTEN__
+
+typedef enum {
+    GB_RIGHT,
+    GB_LEFT,
+    GB_UP,
+    GB_DOWN,
+    GB_A,
+    GB_B,
+    GB_SELECT,
+    GB_START
+} GB_Button;
+
+EMSCRIPTEN_KEEPALIVE
+void set_button(int button, int pressed)
+{
+    bool state = pressed != 0;
+
+    switch (button) {
+        case GB_RIGHT:
+            emu.soc.bus.joypad.right = state;
+            break;
+
+        case GB_LEFT:
+            emu.soc.bus.joypad.left = state;
+            break;
+
+        case GB_UP:
+            emu.soc.bus.joypad.up = state;
+            break;
+
+        case GB_DOWN:
+            emu.soc.bus.joypad.down = state;
+            break;
+
+        case GB_A:
+            emu.soc.bus.joypad.a = state;
+            break;
+
+        case GB_B:
+            emu.soc.bus.joypad.b = state;
+            break;
+
+        case GB_SELECT:
+            emu.soc.bus.joypad.select = state;
+            break;
+
+        case GB_START:
+            emu.soc.bus.joypad.start = state;
+            break;
+    }
+}
+
+#endif
+
 int main(int argc, char *argv[]) {
 
     char *rom_path;
