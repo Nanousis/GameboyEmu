@@ -63,10 +63,10 @@ typedef struct Emulator {
     double last_time;
     double accumulator;
     double last_save_time;
+    double speed_multiplier;
 } Emulator;
 static uint32_t framebuffer[HEIGHT][WIDTH];
 static Emulator emu;
-
 char * GetFileName(char *file) {
     int len = strlen(file);
     char *filename = calloc(sizeof(char), len+1);
@@ -395,7 +395,7 @@ static void main_loop(void *arg)
     if (elapsed > 0.1)
         elapsed = 0.1;
 
-    emu->accumulator += elapsed;
+    emu->accumulator += elapsed * emu->speed_multiplier;
 
     bool frame_ready = false;
 
@@ -468,6 +468,17 @@ void set_button(int button, int pressed)
             emu.soc.bus.joypad.start = state;
             break;
     }
+}
+EMSCRIPTEN_KEEPALIVE
+void set_speed(double multiplier)
+{
+    if (multiplier < 1.0)
+        multiplier = 1.0;
+
+    if (multiplier > 8.0)
+        multiplier = 8.0;
+
+    emu.speed_multiplier = multiplier;
 }
 
 #endif
@@ -586,7 +597,7 @@ int main(int argc, char *argv[]) {
     emu.last_save_time = get_time();
     emu.last_time = get_time();
     emu.accumulator = 0.0;
-
+    emu.speed_multiplier = 1.0;
     perf.last_update = get_time();
 
 #ifdef __EMSCRIPTEN__

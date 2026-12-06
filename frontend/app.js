@@ -382,3 +382,39 @@ mobileControls.addEventListener("dragstart", event => {
 if (!document.fullscreenEnabled) {
     document.getElementById("fullscreen").hidden = true;
 }
+const turboButton = document.getElementById("turbo");
+
+const TURBO_SPEED = 8.0;
+
+turboButton.addEventListener("pointerdown", event => {
+    event.preventDefault();
+
+    if (!emulatorReady)
+        return;
+
+    turboButton.setPointerCapture(event.pointerId);
+
+    Module._set_speed(TURBO_SPEED);
+
+    turboButton.classList.add("pressed");
+});
+
+function releaseTurbo() {
+    if (!emulatorReady)
+        return;
+
+    Module._set_speed(1.0);
+
+    turboButton.classList.remove("pressed");
+}
+
+turboButton.addEventListener("pointerup", releaseTurbo);
+turboButton.addEventListener("pointercancel", releaseTurbo);
+turboButton.addEventListener("lostpointercapture", releaseTurbo);
+
+window.addEventListener("blur", releaseTurbo);
+
+document.addEventListener("visibilitychange", () => {
+    if (document.hidden)
+        releaseTurbo();
+});
