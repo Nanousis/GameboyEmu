@@ -390,3 +390,28 @@ footer {
         display: none !important;
     }
 }
+
+@media (any-pointer: coarse) {
+    body {
+        min-height: 100dvh;
+        align-items: flex-start;
+    }
+
+    .emulator {
+        min-height: 100dvh;
+        display: flex;
+        flex-direction: column;
+    }
+
+    #game-container:not([hidden]) {
+        display: flex;
+        flex-direction: column;
+        flex: 1;
+    }
+
+    .mobile-controls {
+        margin-top: auto;
+        padding-top: 24px;
+        padding-bottom: max(16px, env(safe-area-inset-bottom));
+    }
+}
