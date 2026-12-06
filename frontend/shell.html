@@ -17,7 +17,25 @@
 
         <header>
             <h1>Nanousis' Gameboy</h1>
+            <button id="back-to-library" hidden>
+                ← Game Library
+            </button>
         </header>
+        <div class="rom-library" id="rom-library">
+            <h2>Game Library</h2>
+            <label for="rom-input" class="rom-button">
+                + Add ROM
+            </label>
+            <input
+                type="file"
+                id="rom-input"
+                accept=".gb"
+                multiple
+                hidden
+                disabled
+            >
+            <div id="rom-list"></div>
+        </div>
         <br>
         <div class="screen">
             <canvas

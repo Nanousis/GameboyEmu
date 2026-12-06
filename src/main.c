@@ -56,6 +56,7 @@ typedef struct Emulator {
     SDL_Renderer *renderer;
     SDL_Texture *texture;
 
+    bool rom_loaded;
     bool running;
     char save_file_path[128];
 
@@ -64,6 +65,7 @@ typedef struct Emulator {
     double last_save_time;
 } Emulator;
 static uint32_t framebuffer[HEIGHT][WIDTH];
+static Emulator emu;
 
 char * GetFileName(char *file) {
     int len = strlen(file);
@@ -161,8 +163,75 @@ bool Init_SoC(SoC *soc, rom_file rom_data)
     return true;
 }
 
+static bool load_rom(const char *path)
+{
+    rom_file rom_data = Init_ROM(path);
 
-static Emulator emu;
+    if (!rom_data.data || rom_data.size == 0) {
+        fprintf(stderr, "Failed to load ROM\n");
+        free(rom_data.data);
+        free(rom_data.name);
+        return false;
+    }
+
+    if (!Init_SoC(&emu.soc, rom_data)) {
+        fprintf(stderr, "Failed to initialize SoC\n");
+        free(rom_data.name);
+        return false;
+    }
+
+#ifdef __EMSCRIPTEN__
+
+    const char *name = strrchr(rom_data.name, '/');
+    name = name ? name + 1 : rom_data.name;
+
+    snprintf(
+        emu.save_file_path,
+        sizeof(emu.save_file_path),
+        "/saves/%s.sav",
+        name
+    );
+
+#else
+
+    snprintf(
+        emu.save_file_path,
+        sizeof(emu.save_file_path),
+        "%s.sav",
+        rom_data.name
+    );
+
+#endif
+
+    cartridge_load_save(
+        &emu.soc.bus.cartridge,
+        emu.save_file_path
+    );
+
+    emu.last_time = get_time();
+    emu.accumulator = 0.0;
+    emu.last_save_time = get_time();
+
+    emu.rom_loaded = true;
+
+    printf("ROM loaded successfully: %s\n", path);
+
+    free(rom_data.name);
+
+    return true;
+}
+#ifdef __EMSCRIPTEN__
+
+EMSCRIPTEN_KEEPALIVE
+int web_load_rom(const char *path)
+{
+    if (emu.rom_loaded)
+        return 0;
+
+    return load_rom(path) ? 1 : 0;
+}
+
+#endif
 
 
 void Destroy_SoC(SoC *soc) {
@@ -289,8 +358,10 @@ static void save_game(Emulator *emu)
 }
 static void cleanup(Emulator *emu)
 {
-    save_game(emu);
-    Destroy_SoC(&emu->soc);
+    if (emu->rom_loaded) {
+        save_game(emu);
+        Destroy_SoC(&emu->soc);
+    }
 
     SDL_DestroyTexture(emu->texture);
     SDL_DestroyRenderer(emu->renderer);
@@ -312,7 +383,10 @@ static void main_loop(void *arg)
 #endif
         return;
     }
-
+    if (!emu->rom_loaded) {
+        emu->last_time = get_time();
+        return;
+    }
     double now = get_time();
     double elapsed = now - emu->last_time;
 
@@ -418,11 +492,11 @@ int main(int argc, char *argv[]) {
 
     #endif
 
-    rom_file rom_data = Init_ROM(rom_path);
-    if (!rom_data.data || rom_data.size == 0) {
-        fprintf(stderr, "Failed to load ROM\n");
-        return 1;
-    }
+    // rom_file rom_data = Init_ROM(rom_path);
+    // if (!rom_data.data || rom_data.size == 0) {
+    //     fprintf(stderr, "Failed to load ROM\n");
+    //     return 1;
+    // }
 
 
     // SDL STUFF
@@ -505,12 +579,6 @@ int main(int argc, char *argv[]) {
     SDL_RenderCopy(renderer, texture, NULL, NULL);
     SDL_RenderPresent(renderer);
 
-
-
-    if (!Init_SoC(&emu.soc, rom_data)) {
-        fprintf(stderr, "SoC initialization failed\n");
-        return 1;
-    }
     emu.window   = window;
     emu.renderer = renderer;
     emu.texture  = texture;
@@ -520,58 +588,36 @@ int main(int argc, char *argv[]) {
     emu.accumulator = 0.0;
 
     perf.last_update = get_time();
-    #ifdef __EMSCRIPTEN__
 
-        const char *name = strrchr(rom_data.name, '/');
+#ifdef __EMSCRIPTEN__
 
-        name = name ? name + 1 : rom_data.name;
+    // Wait for JavaScript to supply a ROM.
 
-        snprintf(
-            emu.save_file_path,
-            sizeof(emu.save_file_path),
-            "/saves/%s.sav",
-            name
-        );
-
-    #else
-
-        snprintf(
-            emu.save_file_path,
-            sizeof(emu.save_file_path),
-            "%s.sav",
-            rom_data.name
-        );
-
-    #endif
-
-    cartridge_load_save(
-        &emu.soc.bus.cartridge,
-        emu.save_file_path
+    emscripten_set_main_loop_arg(
+        main_loop,
+        &emu,
+        0,
+        1
     );
 
-    emu.last_time = get_time();
-    emu.accumulator = 0.0;
+#else
 
-    #ifdef __EMSCRIPTEN__
+    if (argc < 2) {
+        fprintf(stderr, "Usage: %s <rom.gb>\n", argv[0]);
+        return 1;
+    }
 
-        emscripten_set_main_loop_arg(
-            main_loop,
-            &emu,
-            0,
-            1
-        );
+    if (!load_rom(argv[1]))
+        return 1;
 
-    #else
-        while (emu.running) {
-            main_loop(&emu);
+    while (emu.running) {
+        main_loop(&emu);
+        SDL_Delay(1);
+    }
 
-            // Avoid busy-waiting between frames.
-            SDL_Delay(1);
-        }
+    cleanup(&emu);
 
-        cleanup(&emu);
+#endif
 
-    #endif
-
-    return 0;
+return 0;
 }

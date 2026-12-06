@@ -52,15 +52,14 @@ LDFLAGS := $(SDL_LIBS)
 WEB_FLAGS := -std=gnu23 \
              -I$(INC_DIR) \
              --use-port=sdl2 \
-             --preload-file $(ROM)@$(ROM_VFS) \
              --shell-file $(SHELL_FILE) \
              -sALLOW_MEMORY_GROWTH=1 \
              -sSTACK_SIZE=65536 \
              -lidbfs.js \
              -sFORCE_FILESYSTEM=1 \
 			 -sSTACK_OVERFLOW_CHECK=2 \
-             -sEXPORTED_RUNTIME_METHODS='["FS","IDBFS","addRunDependency","removeRunDependency"]'
-
+             -sEXPORTED_RUNTIME_METHODS='["FS","IDBFS","ccall","addRunDependency","removeRunDependency"]'
+			 
 WEB_RELEASE_FLAGS := -O3 -flto -DNDEBUG
 
 WEB_DEBUG_FLAGS := -O0 -g \
